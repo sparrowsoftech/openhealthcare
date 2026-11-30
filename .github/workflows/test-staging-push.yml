@@ -43,3 +43,78 @@ jobs:
       event_name: push
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  deploy:
+    name: Deploy Backend to UAT
+    needs: [lint, test]
+    if: github.ref == 'refs/heads/staging'
+    runs-on: [self-hosted, Linux, X64, uat, sparrow-uat]
+    environment:
+      name: UAT
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - name: Checkout exact tested commit
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Block deployment if Python dependencies changed
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]] || \
+             [[ "$BEFORE_SHA" =~ ^0{40}$ ]]; then
+            echo "::error::Cannot safely identify the previous staging commit."
+            exit 1
+          fi
+
+          if ! git diff --quiet "$BEFORE_SHA" "$TARGET_SHA" -- Pipfile Pipfile.lock; then
+            echo "::error::Pipfile or Pipfile.lock changed. Handle dependency updates separately before deployment."
+            exit 1
+          fi
+
+          echo "Dependency files unchanged."
+
+      - name: Stage backend source and deploy
+        env:
+          RUN_ID: ${{ github.run_id }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -Eeuo pipefail
+
+          INCOMING="/var/lib/ohc-uat-deploy/backend-incoming"
+
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || {
+            echo "::error::Invalid GitHub run ID."
+            exit 1
+          }
+
+          STAGE="$INCOMING/$RUN_ID"
+
+          if [[ -e "$STAGE" ]]; then
+            echo "::error::Deployment staging directory already exists."
+            exit 1
+          fi
+
+          umask 077
+          mkdir -m 700 -- "$STAGE"
+
+          cleanup() {
+            rm -rf -- "$STAGE"
+          }
+          trap cleanup EXIT
+
+          git archive "$TARGET_SHA" manage.py care config | tar -x -C "$STAGE"
+
+          [[ -f "$STAGE/manage.py" ]]
+          [[ -f "$STAGE/care/__init__.py" ]]
+          [[ -f "$STAGE/config/wsgi.py" ]]
+
+          printf '%s\n' "$RUN_ID" | sudo -n /usr/local/sbin/ohc-backend-deploy
