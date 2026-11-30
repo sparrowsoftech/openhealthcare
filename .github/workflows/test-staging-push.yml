@@ -107,7 +107,7 @@ jobs:
           mkdir -m 700 -- "$STAGE"
           chmod g-s "$STAGE"
           chmod 700 "$STAGE"
-          
+
           [[ "$(stat -c '%a' "$STAGE")" == "700" ]] || {
             echo "::error::Staging directory permissions are not exactly 700."
             exit 1
