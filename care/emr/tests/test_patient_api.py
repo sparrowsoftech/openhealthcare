@@ -111,16 +111,13 @@ class TestPatientViewSet(CareAPITestBase):
 
         lock_class.return_value.acquire.side_effect = ObjectLocked()
 
-        response = self.client.post(
-            self.base_url, patient_data, format="json"
-        )
+        response = self.client.post(self.base_url, patient_data, format="json")
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn(
             "Patient creation failed, try again after a while",
             str(response.data),
         )
-
 
     def test_create_patient_unauthorization(self):
         """Test patient creation with proper authorization"""
